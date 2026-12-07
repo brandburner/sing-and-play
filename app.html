@@ -46,6 +46,7 @@ button:disabled{opacity:.4;cursor:default}
 .head h1{font:700 clamp(28px,4vw,40px)/1.05 Sora,sans-serif;margin:0}
 .head p{margin:0;color:var(--dim)}
 .head .need{color:var(--felt)}
+.chart.wide{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
 .chart{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;align-content:start}
 .sec{grid-column:1/-1;font:500 13px/1 Figtree,sans-serif;color:var(--dim);margin:6px 0 -2px}
 .bar{position:relative;min-height:104px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;
@@ -500,7 +501,8 @@ function renderChart() {
   const showGaps = ['tune', 'fills', 'sing', 'handover'].includes(st.stage);
   const mel = c.melody || [];
   const lo = mel.length ? Math.min(...mel.map(n => n.note)) : 0, hi = mel.length ? Math.max(...mel.map(n => n.note)) : 1;
-  const shapes = Core.voiceBars(c.bars);
+  const shapes = Core.voiceBars(c.bars), nw = handsWidth(shapes);
+  el.classList.toggle('wide', st.fingers);
   el.innerHTML = c.bars.map((bar, i) => {
     const b0 = i * c.bpb, b1 = b0 + c.bpb, pct = x => ((x - b0) / c.bpb) * 100;
     const gaps = showGaps ? c.gaps.map(([s, e]) => {
@@ -509,30 +511,42 @@ function renderChart() {
     }).join('') : '';
     const ticks = mel.filter(n => n.start >= b0 && n.start < b1).map(n =>
       `<i style="left:${pct(n.start)}%;width:${Math.max(2, Math.min(100 - pct(n.start), (n.dur / c.bpb) * 100))}%;bottom:${hi > lo ? ((n.note - lo) / (hi - lo)) * 19 : 9}px"></i>`).join('');
-    return `<div class="bar" data-i="${i}">${gaps}<div class="ch">${bar.chords.map((ch, j) => `<div><span>${esc(ch.sym)}</span>${st.fingers ? hands(shapes[i][j]) : ''}</div>`).join('')}</div><div class="mel">${ticks}</div><div class="fill"></div></div>`;
+    return `<div class="bar" data-i="${i}">${gaps}<div class="ch">${bar.chords.map((ch, j) => `<div><span>${esc(ch.sym)}</span>${st.fingers ? hands(shapes[i][j], nw) : ''}</div>`).join('')}</div><div class="mel">${ticks}</div><div class="fill"></div></div>`;
   }).join('');
   const res = last[c.key + '::' + st.stage];
   if (res) scoreBars(res.perBar);
 }
-function strip(notes, fingers, cls, y, h, nw) {
-  let lo = Math.min(...notes) - 1; while (Core.isBlack(lo)) lo--;
+// A strip always starts on C or F and ends on E or B, so black keys sit in whole groups of two and three.
+function span(notes) {
+  let lo = Math.min(...notes), hi = Math.max(...notes);
+  while (lo % 12 !== 0 && lo % 12 !== 5) lo--;
+  while (hi % 12 !== 4 && hi % 12 !== 11) hi++;
   const whites = [];
-  for (let n = lo; whites.length < nw; n++) if (!Core.isBlack(n)) whites.push(n);
+  for (let n = lo; n <= hi; n++) if (!Core.isBlack(n)) whites.push(n);
+  return whites;
+}
+function strip(notes, fingers, cls, y, h, nw) {
+  const whites = span(notes), lo = whites[0];
+  const x0 = ((nw - whites.length) * 20) / 2;
   const W = 20, bw = 12, bh = h * 0.6;
-  let out = whites.map((n, k) => `<rect class="w" x="${k * W}" y="${y}" width="${W}" height="${h}" rx="2"/>`).join('');
-  const bx = n => (whites.indexOf(n - 1) + 1) * W - bw / 2;
+  let out = whites.map((n, k) => `<rect class="w" x="${x0 + k * W}" y="${y}" width="${W}" height="${h}" rx="2"/>`).join('');
+  const bx = n => x0 + (whites.indexOf(n - 1) + 1) * W - bw / 2;
   for (let n = lo; n < whites[whites.length - 1]; n++) if (Core.isBlack(n)) out += `<rect class="b" x="${bx(n)}" y="${y}" width="${bw}" height="${bh}" rx="1.5"/>`;
   notes.forEach((n, k) => {
-    const cx = Core.isBlack(n) ? bx(n) + bw / 2 : whites.indexOf(n) * W + W / 2;
+    const cx = Core.isBlack(n) ? bx(n) + bw / 2 : x0 + whites.indexOf(n) * W + W / 2;
     const cy = Core.isBlack(n) ? y + bh - 8 : y + h - 9;
     if (cx < 0) return;
     out += `<circle class="${cls}" cx="${cx}" cy="${cy}" r="8"/><text x="${cx}" y="${cy}">${fingers[k]}</text>`;
   });
   return out;
 }
-function hands(v) {
+function handsWidth(shapes) {
+  let w = 7;
+  shapes.flat().forEach(v => { if (v && v.rh.length) w = Math.max(w, span(v.rh).length, span(v.lh).length); });
+  return w;
+}
+function hands(v, nw) {
   if (!v || !v.rh.length) return '';
-  const nw = Math.max(8, ...[v.rh, v.lh].map(ns => { let c = 0; for (let n = Math.min(...ns) - 2; n <= Math.max(...ns) + 1; n++) if (!Core.isBlack(n)) c++; return c; }));
   return `<svg class="hands" viewBox="0 0 ${nw * 20} 92" role="img" aria-label="Right hand ${v.rh.map(Core.noteName).join(' ')}, left hand ${v.lh.map(Core.noteName).join(' ')}">`
     + strip(v.rh, v.rf, 'r', 0, 50, nw) + strip(v.lh, v.lf, 'l', 56, 36, nw) + '</svg>';
 }
