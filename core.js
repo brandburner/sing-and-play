@@ -28,9 +28,10 @@ const Core = (() => {
     if (!ints) return null;
     const root = pcOf(m[1], m[2]);
     const pcs = new Set(ints.map(i => (root + i) % 12));
+    const tones = [...pcs];
     let bass = root;
     if (m[4]) { bass = pcOf(m[4], m[5]); pcs.add(bass); }
-    return { sym: s, root, bass, pcs: [...pcs] };
+    return { sym: s, root, bass, pcs: [...pcs], tones, ints };
   }
 
   // Chart: "|" separates bars, spaces split a bar between chords,
@@ -203,6 +204,62 @@ const Core = (() => {
     return gaps;
   }
 
-  return { parseChord, parseChart, spansOf, chordAt, PATTERNS, buildGrid, place, analysePass, verdict, buildMelody, findGaps, inGap, noteName, mean, sd };
+
+  // Suggested hand shapes: right hand in close position near middle C, moving
+  // as little as possible from the chord before; left hand on bass (+ fifth).
+  const isBlack = n => [1, 3, 6, 8, 10].includes(((n % 12) + 12) % 12);
+  function rhTones(ch) {
+    let t = ch.tones.slice();
+    const fifth = (ch.root + 7) % 12;
+    if (t.length > 4 && t.includes(fifth)) t = t.filter(p => p !== fifth);
+    if (t.length > 4) t = t.filter(p => p !== ch.root);
+    return t.slice(0, 4);
+  }
+  function closeVoicings(pcs) {
+    const out = [], sorted = pcs.slice().sort((a, b) => a - b);
+    for (let r = 0; r < sorted.length; r++) {
+      const order = sorted.slice(r).concat(sorted.slice(0, r));
+      for (const base of [48, 60, 72]) {
+        const notes = [base + order[0]];
+        for (let i = 1; i < order.length; i++) {
+          let n = notes[i - 1] + 1;
+          while (n % 12 !== order[i]) n++;
+          notes.push(n);
+        }
+        if (notes[0] >= 52 && notes[notes.length - 1] <= 79) out.push(notes);
+      }
+    }
+    return out;
+  }
+  function rhFingers(n) {
+    if (n.length === 1) return [1];
+    if (n.length === 2) { const d = n[1] - n[0]; return [1, d >= 5 ? 5 : d >= 3 ? 3 : 2]; }
+    if (n.length === 3) return [1, n[2] - n[1] >= 5 ? 2 : 3, 5];
+    const g = [n[1] - n[0], n[2] - n[1], n[3] - n[2]];
+    return g[2] <= 2 && g[1] >= 4 ? [1, 2, 4, 5] : [1, 2, 3, 5];
+  }
+  function voice(ch, prev) {
+    const cands = closeVoicings(rhTones(ch));
+    const cost = v => {
+      const mean = v.reduce((a, b) => a + b, 0) / v.length;
+      if (!prev) return Math.abs(mean - 64);
+      const pm = prev.reduce((a, b) => a + b, 0) / prev.length;
+      return Math.abs(mean - pm) * 2 + Math.abs(v[v.length - 1] - prev[prev.length - 1]) + (v[0] < 53 ? 4 : 0);
+    };
+    const rh = cands.sort((a, b) => cost(a) - cost(b))[0] || [];
+    const bass = 40 + ((ch.bass - 40) % 12 + 12) % 12;
+    const lh = [bass];
+    if (ch.bass === ch.root) {
+      const iv = [7, 6, 8].find(i => ch.ints.includes(i));
+      if (iv !== undefined) lh.push(bass + iv);
+    }
+    return { rh, rf: rhFingers(rh), lh, lf: lh.length > 1 ? [5, 1] : [5] };
+  }
+  function voiceBars(bars) {
+    let prev = null;
+    return bars.map(bar => bar.chords.map(ch => { const v = voice(ch, prev); prev = v.rh; return v; }));
+  }
+
+  return { voiceBars, isBlack, parseChord, parseChart, spansOf, chordAt, PATTERNS, buildGrid, place, analysePass, verdict, buildMelody, findGaps, inGap, noteName, mean, sd };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

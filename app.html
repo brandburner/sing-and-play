@@ -46,12 +46,18 @@ button:disabled{opacity:.4;cursor:default}
 .head h1{font:700 clamp(28px,4vw,40px)/1.05 Sora,sans-serif;margin:0}
 .head p{margin:0;color:var(--dim)}
 .head .need{color:var(--felt)}
-.chart{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;align-content:start}
+.chart{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;align-content:start}
 .sec{grid-column:1/-1;font:500 13px/1 Figtree,sans-serif;color:var(--dim);margin:6px 0 -2px}
 .bar{position:relative;min-height:104px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;
 padding:12px 12px 30px;transition:border-color .15s}
-.bar .ch{display:flex;justify-content:space-between;gap:6px;position:relative;z-index:2}
+.bar .ch{display:flex;gap:10px;position:relative;z-index:2}
+.bar .ch>div{flex:1;display:flex;flex-direction:column;gap:6px}
 .bar .ch span{font:700 clamp(18px,2.4vw,26px)/1.1 Sora,sans-serif;white-space:nowrap}
+.hands{width:100%;height:auto;display:block}
+.hands .w{fill:#f8f4ec;stroke:#8a8075;stroke-width:.8}
+.hands .b{fill:#1b181c}
+.hands .r{fill:var(--felt)}.hands .l{fill:var(--brass)}
+.hands text{fill:#fff;font:700 11px Figtree,sans-serif;text-anchor:middle;dominant-baseline:central}
 .bar .gp{position:absolute;top:0;bottom:0;background:var(--gap);z-index:0}
 .bar .mel{position:absolute;left:0;right:0;bottom:8px;height:22px;z-index:1}
 .bar .mel i{position:absolute;height:3px;border-radius:2px;background:var(--brass)}
@@ -109,7 +115,7 @@ textarea{font:16px/1.6 ui-monospace,Menlo,monospace!important;resize:vertical}
 @media(max-width:1000px){.pane{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
 #rail{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:6px}
-#rail button{flex:none}.chart{grid-template-columns:repeat(2,minmax(0,1fr))}.status{margin-left:0}}
+#rail button{flex:none}.chart{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.status{margin-left:0}}
 @media(prefers-reduced-motion:reduce){.bar{transition:none}}
 </style>
 </head>
@@ -137,6 +143,7 @@ textarea{font:16px/1.6 ui-monospace,Menlo,monospace!important;resize:vertical}
   <select id="patSel" aria-label="Pattern"></select>
   <div id="extras"></div>
   <button id="clickTog" class="tog">Click</button>
+  <button id="fingTog" class="tog">Fingers</button>
   <button id="keysTog" class="tog">Keys</button>
   <span id="status" class="status"></span>
 </footer>
@@ -200,7 +207,7 @@ const DEFAULT_SONGS = [
 
 let st = { songs: DEFAULT_SONGS, songId: 'warmup', section: 0, stage: 'chords', pattern: 'ballad', split: 60,
   latency: 0, inId: null, outId: null, via: 'midi', fade: true, voice: 'Count', quant: 0.25, click: true,
-  keys: false, melodies: {}, history: {} };
+  keys: false, fingers: true, melodies: {}, history: {} };
 try { Object.assign(st, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(st)); } catch (e) {} };
 
@@ -493,6 +500,7 @@ function renderChart() {
   const showGaps = ['tune', 'fills', 'sing', 'handover'].includes(st.stage);
   const mel = c.melody || [];
   const lo = mel.length ? Math.min(...mel.map(n => n.note)) : 0, hi = mel.length ? Math.max(...mel.map(n => n.note)) : 1;
+  const shapes = Core.voiceBars(c.bars);
   el.innerHTML = c.bars.map((bar, i) => {
     const b0 = i * c.bpb, b1 = b0 + c.bpb, pct = x => ((x - b0) / c.bpb) * 100;
     const gaps = showGaps ? c.gaps.map(([s, e]) => {
@@ -501,10 +509,32 @@ function renderChart() {
     }).join('') : '';
     const ticks = mel.filter(n => n.start >= b0 && n.start < b1).map(n =>
       `<i style="left:${pct(n.start)}%;width:${Math.max(2, Math.min(100 - pct(n.start), (n.dur / c.bpb) * 100))}%;bottom:${hi > lo ? ((n.note - lo) / (hi - lo)) * 19 : 9}px"></i>`).join('');
-    return `<div class="bar" data-i="${i}">${gaps}<div class="ch">${bar.chords.map(ch => `<span>${esc(ch.sym)}</span>`).join('')}</div><div class="mel">${ticks}</div><div class="fill"></div></div>`;
+    return `<div class="bar" data-i="${i}">${gaps}<div class="ch">${bar.chords.map((ch, j) => `<div><span>${esc(ch.sym)}</span>${st.fingers ? hands(shapes[i][j]) : ''}</div>`).join('')}</div><div class="mel">${ticks}</div><div class="fill"></div></div>`;
   }).join('');
   const res = last[c.key + '::' + st.stage];
   if (res) scoreBars(res.perBar);
+}
+function strip(notes, fingers, cls, y, h, nw) {
+  let lo = Math.min(...notes) - 1; while (Core.isBlack(lo)) lo--;
+  const whites = [];
+  for (let n = lo; whites.length < nw; n++) if (!Core.isBlack(n)) whites.push(n);
+  const W = 20, bw = 12, bh = h * 0.6;
+  let out = whites.map((n, k) => `<rect class="w" x="${k * W}" y="${y}" width="${W}" height="${h}" rx="2"/>`).join('');
+  const bx = n => (whites.indexOf(n - 1) + 1) * W - bw / 2;
+  for (let n = lo; n < whites[whites.length - 1]; n++) if (Core.isBlack(n)) out += `<rect class="b" x="${bx(n)}" y="${y}" width="${bw}" height="${bh}" rx="1.5"/>`;
+  notes.forEach((n, k) => {
+    const cx = Core.isBlack(n) ? bx(n) + bw / 2 : whites.indexOf(n) * W + W / 2;
+    const cy = Core.isBlack(n) ? y + bh - 8 : y + h - 9;
+    if (cx < 0) return;
+    out += `<circle class="${cls}" cx="${cx}" cy="${cy}" r="8"/><text x="${cx}" y="${cy}">${fingers[k]}</text>`;
+  });
+  return out;
+}
+function hands(v) {
+  if (!v || !v.rh.length) return '';
+  const nw = Math.max(8, ...[v.rh, v.lh].map(ns => { let c = 0; for (let n = Math.min(...ns) - 2; n <= Math.max(...ns) + 1; n++) if (!Core.isBlack(n)) c++; return c; }));
+  return `<svg class="hands" viewBox="0 0 ${nw * 20} 92" role="img" aria-label="Right hand ${v.rh.map(Core.noteName).join(' ')}, left hand ${v.lh.map(Core.noteName).join(' ')}">`
+    + strip(v.rh, v.rf, 'r', 0, 50, nw) + strip(v.lh, v.lf, 'l', 56, 36, nw) + '</svg>';
 }
 function scoreBars(per) {
   document.querySelectorAll('.bar').forEach((t, i) => {
@@ -598,6 +628,7 @@ function renderTransport() {
   } else ex.innerHTML = '';
   $('#clickTog').setAttribute('aria-pressed', st.click);
   $('#keysTog').setAttribute('aria-pressed', st.keys);
+  $('#fingTog').setAttribute('aria-pressed', st.fingers);
   $('#kbdWrap').classList.toggle('hidden', !st.keys);
 }
 function renderAll() { renderHeader(); renderRail(); renderStage(); renderChart(); renderResults(); renderTransport(); }
@@ -709,6 +740,7 @@ const bump = d => { const s = ctx().song; s.bpm = Math.max(30, Math.min(220, s.b
 $('#tDown').onclick = () => bump(-2); $('#tUp').onclick = () => bump(2);
 $('#patSel').onchange = e => { st.pattern = e.target.value; save(); };
 $('#clickTog').onclick = () => { st.click = !st.click; save(); renderTransport(); };
+$('#fingTog').onclick = () => { st.fingers = !st.fingers; save(); renderTransport(); renderChart(); };
 $('#keysTog').onclick = () => { st.keys = !st.keys; save(); renderTransport(); };
 addEventListener('resize', () => { const r = last[ctx().key + '::' + st.stage]; if (r) drawDots(r.devs); });
 
